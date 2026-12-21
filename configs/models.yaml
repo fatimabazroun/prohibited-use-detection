@@ -11,9 +11,11 @@ common:
   max_model_len: 32768
   max_num_seqs: 32
 
-# Each model: a short key (used in file names), a display name and its Hugging Face ID.
-# Runs on an Ibex A100 80GB with vLLM 0.32.0 (CUDA 12.9), venv: vllm-cu12.
+# Each model: a short key (used in file names), a display name, and how it is reached (backend):
+#   vllm  runs on an Ibex A100 80GB inside a GPU job (vLLM 0.32.0, CUDA 12.9, venv: vllm-cu12)
+#   api   runs on a model server reached through an API: your own server or a provider (address + API key)
 qwen:
+  backend: vllm
   name: Qwen3.8-27B
   type: Vision-language model                      # shown under the name on the dashboard
   hf_id: Qwen/Qwen3.8-27B                          # ~54 GB of weights
@@ -21,8 +23,24 @@ qwen:
 
 # Example of a second model: uncomment to make it available, then set active_model: nemotron
 # nemotron:
+#   backend: vllm
 #   name: Nemotron 3 Nano Omni
 #   type: Omni model (text, image, video, audio)
 #   hf_id: nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16
 #   chat_template_kwargs: {enable_thinking: false}
 #   use_audio_in_video: false
+
+# ── Example: a model reached through an API (your own server or a provider) ──
+# Any server that speaks the OpenAI-compatible chat format. With an outside provider, the
+# dataset's items (text, images, video frames) are sent to that provider.
+# Copy this block, remove the # signs, and fill in your own values. Then run it with:
+#   python detectors/run_model.py --name <run> --model my_api_model
+# my_api_model:                     # a short key you choose (used in file names)
+#   backend: api
+#   name: MODEL_DISPLAY_NAME        # shown on the dashboard
+#   type: MODEL_TYPE                # e.g. Vision-language model
+#   model: MODEL_ID                 # the model's name on the server
+#   base_url: SERVER_ADDRESS        # the API address, ending in /v1, e.g. https://models.internal/v1
+#   api_key_env: API_KEY_NAME       # the NAME of the key in configs/secrets.env, not the key itself
+#   concurrency: 4                  # items sent at the same time
+#   video_input: frames             # frames (8 pictures from each video) or video_url (the whole file)

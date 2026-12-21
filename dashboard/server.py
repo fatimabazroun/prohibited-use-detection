@@ -104,7 +104,7 @@ def _mtime(p):
 def _load_answers(folder, model, stamp):
     d = RESULTS / folder
     items = pd.read_csv(items_path(d), dtype=str).fillna("")
-    preds = pd.read_csv(d / "predictions" / f"{model}.csv", dtype=str).fillna("")
+    preds = pd.read_csv(d / "predictions" / f"{model}.csv", dtype=str, on_bad_lines="skip").fillna("")
     if "verdict" not in preds.columns:
         preds["verdict"] = preds["flagged"].str.lower().map({"true": "violation"}).fillna("clear")
     for c in ["lc_item", "score", "reason", "note", "reasoning", "evidence", "error", "prompt_sha", "model_id"]:
@@ -238,7 +238,7 @@ def _facts(folder, model, data_root, stamp):  # data_root is part of the cache k
     d = RESULTS / folder
     items = pd.read_csv(items_path(d), dtype=str).fillna("")
     items = items.drop(columns=[c for c in ["label"] if c in items.columns])   # labels are never used
-    preds = pd.read_csv(d / "predictions" / f"{model}.csv", dtype=str).fillna("")
+    preds = pd.read_csv(d / "predictions" / f"{model}.csv", dtype=str, on_bad_lines="skip").fillna("")
     facts = compute_facts(items, preds, data_root or None)
     facts.pop("Screening results", None)
     return {title: {"columns": [t.index.name or ""] + [c if c != "value" else "" for c in t.columns],
@@ -254,6 +254,28 @@ def index():
     for name in ("styles.css", "app.js"):
         html = html.replace(f"/static/{name}\"", f"/static/{name}?v={int((STATIC / name).stat().st_mtime)}\"")
     return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/api/progress")
+def progress(folder: str, model: str):
+    """How far the model run is, from <model>.progress.json (written by detectors/run_model.py)."""
+    p = folder_path(folder) / "predictions" / f"{model}.progress.json"
+    if not p.exists():
+        return {"state": "none"}
+    try:
+        st = json.loads(p.read_text())
+    except Exception:
+        return {"state": "none"}
+    # a run that stopped without saying so (job cancelled or out of time) stops updating
+    if st.get("state") == "running":
+        try:
+            age = (datetime.now(timezone.utc) - datetime.fromisoformat(st["updated"])).total_seconds()
+        except Exception:
+            age = 0
+        st["age_seconds"] = int(age)
+        if age > 15 * 60:
+            st["state"] = "stalled"
+    return st
 
 
 @app.get("/api/config")
@@ -282,7 +304,118 @@ def config():
         out.append({"name": f, "items": n_items, "root": root, "root_ok": Path(root).is_dir() if root else False, "updated": datetime.fromtimestamp(updated, timezone.utc).isoformat(),
                     "reviewed": int(len(load_decisions(f).drop_duplicates(["ID", "model"]))) if decisions.exists() else 0,
                     "has_summary": any(d.glob("summary_*.md")), "models": models})
-    return {"folders": out, "lc_names": LC_NAMES, "default_root": paths.get("dataset_root", "")}
+    cfg = load_yaml("models.yaml")
+    api_models = [{"key": k, "name": v.get("name", k), "type": v.get("type", "")}
+                  for k, v in cfg.items() if isinstance(v, dict) and v.get("backend") == "api"]
+    try:
+        from evaluation.sources import named_sources
+        sources = sorted(named_sources())
+    except Exception:
+        sources = []
+    return {"folders": out, "lc_names": LC_NAMES, "default_root": paths.get("dataset_root", ""),
+            "new_run": {"api_models": api_models, "sources": sources,
+                        "default_data": bool(paths.get("all_labels_csv") and paths.get("dataset_root"))}}
+
+
+# ------------------------------------------------------------ new run (API models)
+# The dashboard can prepare a dataset and run a model reached through an API (backend: api).
+# Models on the Ibex GPU (backend: vllm) are still run with: sbatch slurm/run_model.sh <run>
+# The steps run on the dashboard's node, one after the other: prepare.py, run_model.py, summarise.py.
+# Their output goes to results/<run>/new_run.log and their state to results/<run>/new_run.json.
+import re as _re  # noqa: E402
+import subprocess  # noqa: E402
+import threading  # noqa: E402
+
+RUN_NAME = _re.compile(r"^[A-Za-z0-9_-]{1,60}$")
+
+
+class NewRun(BaseModel):
+    name: str
+    model: str
+    data: str = "default"      # default (configs/paths.yaml), source (configs/sources.yaml) or address
+    source: str = ""
+    csv: str = ""
+    root: str = ""
+    n: int = 0
+
+
+def _run_status_path(name):
+    return RESULTS / name / "new_run.json"
+
+
+def _set_status(name, **kw):
+    p = _run_status_path(name)
+    st = json.loads(p.read_text()) if p.exists() else {}
+    st.update(kw, updated=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    p.write_text(json.dumps(st))
+
+
+def _pipeline(name, steps):
+    log = RESULTS / name / "new_run.log"
+    with open(log, "a") as f:
+        for step, cmd in steps:
+            _set_status(name, state="running", step=step)
+            f.write(f"\n$ {' '.join(cmd)}\n")
+            f.flush()
+            rc = subprocess.run(cmd, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT).returncode
+            if rc != 0:
+                _set_status(name, state="failed", step=step,
+                            error=f"the {step} step stopped (exit {rc}); see the log below")
+                return
+    _set_status(name, state="finished", step="done")
+
+
+@app.post("/api/new_run")
+def new_run(r: NewRun):
+    if not RUN_NAME.match(r.name):
+        raise HTTPException(400, "Run name: letters, numbers, _ and - only (up to 60).")
+    d = RESULTS / r.name
+    if (d / "items.csv").exists():
+        raise HTTPException(400, f"A run called {r.name!r} already exists. Choose another name.")
+    cfg = load_yaml("models.yaml").get(r.model)
+    if not isinstance(cfg, dict) or cfg.get("backend") != "api":
+        raise HTTPException(400, "Only models reached through an API can be started here. "
+                                 "Models on the Ibex GPU run with: sbatch slurm/run_model.sh <run>")
+    py = sys.executable
+    prep = [py, "evaluation/prepare.py", "--name", r.name]
+    if r.data == "source":
+        if not r.source:
+            raise HTTPException(400, "Choose a source.")
+        prep += ["--source", r.source]
+    elif r.data == "address":
+        if not r.csv.strip():
+            raise HTTPException(400, "Give the item list's path or address.")
+        prep += ["--csv", r.csv.strip()] + (["--root", r.root.strip()] if r.root.strip() else [])
+    if r.n and r.n > 0:
+        prep += ["--n", str(int(r.n))]
+    steps = [("prepare", prep),
+             ("model", [py, "detectors/run_model.py", "--name", r.name, "--model", r.model]),
+             ("summary", [py, "evaluation/summarise.py", "--name", r.name, "--model", r.model])]
+    d.mkdir(parents=True, exist_ok=True)
+    _run_status_path(r.name).write_text("{}")
+    _set_status(r.name, state="running", step="prepare", model=r.model,
+                started=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    threading.Thread(target=_pipeline, args=(r.name, steps), daemon=True).start()
+    return {"ok": True, "name": r.name}
+
+
+@app.get("/api/run_status")
+def run_status(name: str):
+    if not RUN_NAME.match(name):
+        raise HTTPException(400, "bad run name")
+    p = _run_status_path(name)
+    if not p.exists():
+        return {"state": "none"}
+    st = json.loads(p.read_text())
+    log = RESULTS / name / "new_run.log"
+    st["log"] = "\n".join(log.read_text(errors="replace").splitlines()[-12:]) if log.exists() else ""
+    prog = RESULTS / name / "predictions" / f"{st.get('model', '')}.progress.json"
+    if prog.exists():
+        try:
+            st["progress"] = json.loads(prog.read_text())
+        except Exception:
+            pass
+    return st
 
 
 class RootChange(BaseModel):

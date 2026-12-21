@@ -41,8 +41,9 @@ async function init() {
   try {
     S.config = await api("/api/config");
   } catch (e) { showError("Could not load the settings: " + e.message); return; }
+  setupNewRun();
   if (!S.config.folders.length) {
-    showError("No results found. Run the model first (slurm/run_model.sh), then reload this page.");
+    showError("No results yet. Click + New run (API models), or run the model on Ibex (sbatch slurm/run_model.sh RUN), then reload this page.");
     return;
   }
   S.folder = localStorage.getItem("folder");
@@ -120,6 +121,55 @@ async function reload() {
   try { S.items = await api("/api/items?" + qs(base())); } catch (e) { showError(e.message); S.items = []; }
   fillFilterOptions();
   if (S.view === "overview") loadOverview(); else renderReview();
+  watchRun();
+}
+
+// ------------------------------------------------------------ live run progress
+// While the model is still running, show a progress bar and bring in new answers as they arrive.
+async function watchRun() {
+  clearTimeout(watchRun.timer);
+  const key = S.folder + "|" + S.model;
+  let p;
+  try { p = await api("/api/progress?" + qs(base())); } catch (_) { p = { state: "none" }; }
+  if (key !== S.folder + "|" + S.model) return;          // the user switched data meanwhile
+  const box = $("run");
+  const show = ["running", "stalled", "stopped", "failed"].includes(p.state);
+  box.classList.toggle("hidden", !show);
+  box.className = "run" + (show ? "" : " hidden") + (p.state !== "running" ? " warn" : "");
+  if (show) {
+    const pct = p.total ? Math.round((100 * p.done) / p.total) : 0;
+    $("run-fill").style.width = pct + "%";
+    $("run-text").textContent = {
+      running: `Model run in progress: ${p.done.toLocaleString()} of ${p.total.toLocaleString()} items checked (${pct}%)`,
+      stalled: `The model run has not updated for over 15 minutes (${p.done} of ${p.total} checked). It may have stopped: run the same command again to carry on.`,
+      stopped: `The model run stopped at ${p.done} of ${p.total} items. Run the same command again to carry on.`,
+      failed: "The model run could not start. Check its log.",
+    }[p.state];
+    $("run-meta").textContent = p.state === "running"
+      ? `${p.errors} with errors · new flagged items appear in the review queue as they arrive` : "";
+  }
+  if (watchRun.lastDone !== undefined && watchRun.lastKey === key && p.done !== watchRun.lastDone) liveRefresh();
+  if (p.state === "finished" && watchRun.lastState === "running" && watchRun.lastKey === key) {
+    toast("Model run finished"); liveRefresh();
+  }
+  watchRun.lastDone = p.done; watchRun.lastState = p.state; watchRun.lastKey = key;
+  if (p.state === "running") watchRun.timer = setTimeout(watchRun, 5000);
+}
+
+// new answers: update the numbers and the queue without moving the reviewer off their item
+async function liveRefresh() {
+  let items;
+  try { items = await api("/api/items?" + qs(base())); } catch (_) { return; }
+  const wasEmpty = !S.list.length;
+  S.items = items;
+  fillFilterOptions();
+  if (S.view === "overview") { loadOverview(); return; }
+  if (wasEmpty || !S.currentId) { renderReview(); return; }
+  S.list = filtered();
+  const k = S.list.findIndex((i) => i.id === S.currentId); if (k >= 0) S.pos = k;
+  const todo = S.items.filter((i) => !i.status).length;
+  $("rv-sub").textContent = `${S.folder} · ${modelInfo().name} · ${todo} of ${S.items.length} flagged items still to review`;
+  renderQueue();
 }
 
 function setupMenus() {
@@ -438,6 +488,84 @@ async function save(decision) {
 
 // ------------------------------------------------------------ settings
 const folderInfo = () => S.config.folders.find((f) => f.name === S.folder) || {};
+// ------------------------------------------------------------ new run (API models)
+function setupNewRun() {
+  const NR = { data: "default", items: "all", name: "", timer: null, opened: false };
+  const nr = S.config.new_run || { api_models: [], sources: [], default_data: false };
+  const seg = (id, key, after) => $(id).querySelectorAll("button").forEach((b) => (b.onclick = () => {
+    if (b.disabled) return; NR[key] = b.dataset.v;
+    $(id).querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); after();
+  }));
+  const showData = () => {
+    $("nr-source").classList.toggle("hidden", NR.data !== "source");
+    $("nr-address").classList.toggle("hidden", NR.data !== "address");
+    $("nr-data-hint").textContent = {
+      default: "The dataset set in configs/paths.yaml.",
+      source: "A source from configs/sources.yaml (web, cloud, Hugging Face or SQL).",
+      address: "Any path on Ibex or web address. Images and videos that are not on Ibex are downloaded once.",
+    }[NR.data];
+  };
+  const showItems = () => { $("nr-n").classList.toggle("hidden", NR.items !== "sample"); $("nr-n-label").classList.toggle("hidden", NR.items !== "sample"); };
+  seg("nr-data", "data", showData); seg("nr-items", "items", showItems);
+  const err = (m) => { $("nr-err").textContent = m; $("nr-err").classList.toggle("hidden", !m); };
+  const close = () => { clearTimeout(NR.timer); $("newrun").classList.add("hidden"); };
+
+  $("new-run-btn").onclick = () => {
+    $("nr-form").classList.remove("hidden"); $("nr-status").classList.add("hidden"); err("");
+    $("nr-model").innerHTML = nr.api_models.map((m) => `<option value="${esc(m.key)}">${esc(m.name)}${m.type ? " · " + esc(m.type) : ""}</option>`).join("");
+    $("nr-source").innerHTML = nr.sources.map((k) => `<option>${esc(k)}</option>`).join("");
+    const d = $("nr-data").querySelectorAll("button");
+    d[0].disabled = !nr.default_data; d[1].disabled = !nr.sources.length;
+    const first = [...d].find((b) => !b.disabled); first.click();
+    $("nr-items").querySelector("button").click();
+    $("nr-start").disabled = !nr.api_models.length;
+    if (!nr.api_models.length) err("No API models yet: add one to configs/models.yaml (see the README, \"Add a model reached through an API\").");
+    $("newrun").classList.remove("hidden"); $("nr-name").focus();
+  };
+  $("nr-close").onclick = close; $("nr-cancel").onclick = close; $("nr-done").onclick = close;
+
+  $("nr-start").onclick = async () => {
+    err("");
+    const body = { name: $("nr-name").value.trim(), model: $("nr-model").value, data: NR.data,
+      source: $("nr-source").value || "", csv: $("nr-csv").value, root: $("nr-root").value,
+      n: NR.items === "sample" ? Number($("nr-n").value || 0) : 0 };
+    if (!body.name) { err("Give the run a name."); return; }
+    try {
+      await api("/api/new_run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    } catch (e) { err(e.message); return; }
+    NR.name = body.name; NR.model = body.model; NR.opened = false;
+    $("nr-form").classList.add("hidden"); $("nr-status").classList.remove("hidden"); $("nr-open").classList.add("hidden");
+    poll();
+  };
+  const openRun = async () => {
+    S.config = await api("/api/config");
+    if (S.config.folders.some((f) => f.name === NR.name)) { showError(""); close(); choose(NR.name, NR.model); return true; }
+    return false;
+  };
+  $("nr-open").onclick = openRun;
+
+  async function poll() {
+    let st;
+    try { st = await api("/api/run_status?" + qs({ name: NR.name })); } catch (_) { NR.timer = setTimeout(poll, 3000); return; }
+    const order = ["prepare", "model", "summary"]; const at = order.indexOf(st.step);
+    document.querySelectorAll(".nr-steps li").forEach((li, k) => {
+      const dot = li.querySelector(".status");
+      dot.className = "status " + (st.state === "finished" || k < at ? "done" : k === at ? (st.state === "failed" ? "failed" : "running") : "todo");
+    });
+    const p = st.progress;
+    $("nr-count").textContent = p ? `${p.done} of ${p.total} checked${p.errors ? ", " + p.errors + " with errors" : ""}` : "";
+    $("nr-fill").style.width = (p && p.total ? Math.round((100 * p.done) / p.total) : 0) + "%";
+    $("nr-msg").textContent = st.state === "failed" ? st.error : st.state === "finished" ? "Finished." :
+      "Results appear on the dashboard as they arrive. You can close this window: the run carries on.";
+    $("nr-msg").classList.toggle("missing", st.state === "failed");
+    $("nr-log").textContent = st.log || "";
+    const ready = p && p.done > 0;
+    $("nr-open").classList.toggle("hidden", !ready);
+    if (ready && !NR.opened) { NR.opened = true; toast("First answers are in: open the run to watch it"); }
+    if (st.state === "running" && !$("newrun").classList.contains("hidden")) NR.timer = setTimeout(poll, 3000);
+  }
+}
+
 function setupSettings() {
   $("open-settings").onclick = () => {
     $("s-for").textContent = `Dataset: ${S.folder}`;

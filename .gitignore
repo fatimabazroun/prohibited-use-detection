@@ -11,8 +11,13 @@ results/logs/*
 *.png
 *.safetensors
 models/
+# the real data location stays local (see configs/paths.example.yaml)
+configs/paths.yaml
 # python
 __pycache__/
 *.pyc
 .env
-configs/paths.yaml
+# API keys stay local (see configs/secrets.example.env)
+configs/secrets.env
+# where your datasets come from stays local (see configs/sources.example.yaml)
+configs/sources.yaml

@@ -1,0 +1,10 @@
+# Optional: only needed to read datasets that are not in a folder on Ibex.
+# Install into the tools environment:  pip install -r requirements-sources.txt
+fsspec[http]       # web addresses (https://)
+s3fs               # Amazon S3 and S3-compatible storage (s3://)
+gcsfs              # Google Cloud Storage (gs://)
+adlfs              # Azure storage (az://)
+huggingface_hub    # Hugging Face datasets (hf://)
+sqlalchemy         # SQL databases
+psycopg2-binary    # PostgreSQL driver (add the driver for your database, e.g. pymysql for MySQL)
+pyarrow            # Parquet files

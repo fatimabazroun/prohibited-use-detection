@@ -11,8 +11,9 @@ corrects the answer if needed, and approves or rejects it.
                    score, reason, evidence)
 ```
 
-Everything runs on KAUST Ibex. The data, the model's answers and the review decisions stay
-on Ibex; only the code is in git.
+Everything runs on KAUST Ibex by default, and the data, the model's answers and the review
+decisions stay there; only the code is in git. A dataset can also come from anywhere (web,
+cloud, Hugging Face, SQL), and a model can also be reached through an API.
 
 **Contents:** [Quick start](#quick-start) · [How it works](#how-it-works) ·
 [Results so far](#results-so-far) · [Step by step](#step-by-step) ·
@@ -197,6 +198,16 @@ python evaluation/prepare.py --name $RUN --csv $CSV --root $DATA
   dataset is, so later steps find the images and videos).
 - The item list needs `ID`, `modality` and `content` columns ([Dataset format](#dataset-format)).
 
+**Data from somewhere else** (a web address, cloud storage, Hugging Face or an SQL database):
+add it as a source (see [Datasets from anywhere](#datasets-from-anywhere)), then:
+
+```bash
+python evaluation/prepare.py --name $RUN --source my_source
+```
+
+Images and videos that are not on Ibex are downloaded once into a folder on Ibex, so the
+model and the dashboard work as for an Ibex folder.
+
 To try a smaller random sample first, add `--n`, for example 200 items:
 
 ```bash
@@ -212,8 +223,10 @@ python evaluation/prepare.py --name ${RUN}_test --n 200 --csv $CSV --root $DATA
 | `--n` | how many random items to take; leave it out to use every item |
 | `--seed` | with `--n`: the same seed picks the same items again (default 11) |
 | `--exclude` | `items.csv` files from earlier runs; their items are left out, so you only check new ones |
-| `--csv` | the item list (`$CSV`); if left out, `all_labels_csv` from `configs/paths.yaml` |
-| `--root` | the dataset folder (`$DATA`); if left out, `dataset_root` from `configs/paths.yaml` |
+| `--source` | a source from `configs/sources.yaml` (see [Datasets from anywhere](#datasets-from-anywhere)) |
+| `--csv` | the item list (`$CSV`): a path or an address; if left out, `all_labels_csv` from `configs/paths.yaml` |
+| `--root` | where the images and videos are (`$DATA`): a folder or an address; if left out, `dataset_root` from `configs/paths.yaml` |
+| `--cache` | the folder on Ibex for downloaded images and videos (default: `media_cache` in the source, else `results/$RUN/media`) |
 
 If the dataset moves later, change `root:` in `results/$RUN/dataset.yaml`, or use
 **Dataset location** (gear icon, bottom left) on the dashboard.
@@ -238,6 +251,8 @@ tail -f results/logs/run_model_JOB_ID.out     # the log as it is written (Ctrl+C
 
 - **Creates** `results/$RUN/predictions/qwen.csv` (one answer per item) and, at the end of a
   full run, the AI summary for the dashboard (`results/$RUN/summary_qwen.md`).
+- **Answers are saved as they arrive.** If the dashboard is open, it shows a progress bar and new
+  flagged items appear in the review queue while the run is going.
 - **If the job is cut off**, run the same `sbatch` line again: it carries on where it stopped.
 - Needs one A100 80GB (the script asks for it). The first run downloads the model (about
   54 GB) into `/ibex/user/$USER/hf_cache`.
@@ -250,6 +265,23 @@ tail -f results/logs/run_model_JOB_ID.out     # the log as it is written (Ctrl+C
   `sbatch slurm/run_model.sh $RUN --model nemotron`.
 
 </details>
+
+**A model reached through an API** (`backend: api`, see
+[Add a model reached through an API](#add-a-model-reached-through-an-api)) needs no GPU job. It
+runs with one command, in the tools environment:
+
+```bash
+python detectors/run_model.py --name $RUN --model my_api_model --limit 10    # quick test
+python detectors/run_model.py --name $RUN --model my_api_model               # every item
+python evaluation/summarise.py --name $RUN --model my_api_model              # the AI summary
+```
+
+Leave the terminal open while it runs. If it stops (the window closes or the server cannot be
+reached), run the same command again: finished items are kept.
+
+**Or use the dashboard:** click **+ New run** in the top bar, fill in the form and click
+**Start**. It prepares the data, runs the model and writes the AI summary, with the progress
+shown on the page.
 
 ### 3. See the results
 
@@ -312,6 +344,12 @@ The dashboard stays up for 8 hours, or until `scancel JOB_ID`.
   model's answer and reasoning. The reviewer edits the category, score or reason if needed,
   then clicks **Approve** (prohibited) or **Reject** (false alarm). It saves straight away.
 - **Download**: the review report as a PDF with charts, the decisions (CSV), and all figures (CSV).
+- **Live progress**: while a model run is going, a progress bar shows how many items are checked,
+  and new flagged items appear without reloading the page.
+- **+ New run** (top bar): prepares a dataset and runs a model reached through an API, from the
+  page: choose the data (default dataset, a saved source, or a path or web address), every item
+  or a sample, and the model, then **Start**. Models on the Ibex GPU, like Qwen, still run with
+  `sbatch slurm/run_model.sh $RUN`.
 
 Full guide: [`dashboard/README.md`](dashboard/README.md).
 
@@ -334,6 +372,40 @@ Check that the model fits on one A100 80GB and that the installed vLLM version s
 Compare it with the current model using `evaluation/report.py` on the same items.
 
 </details>
+
+### Add a model reached through an API
+
+Any model reached through an API can be used: a model server on Ibex or elsewhere at KAUST, or
+a provider. It needs only the API's address and a key, and no GPU job. The API must speak the
+OpenAI-compatible chat format (vLLM, TGI, Ollama and most providers do). The same prompt, checks
+and answer file are used, so the report and the dashboard work as for Qwen.
+
+> **Data leaving Ibex:** with an outside provider, every item (text, images, video frames) is
+> sent to that provider. Use an outside API only for datasets that are allowed to leave KAUST.
+
+**1. Add the model** to `configs/models.yaml`: copy the commented `my_api_model` block at the
+end of the file, remove the `#` signs, and fill in the values:
+
+| Setting | What to put | Example |
+| --- | --- | --- |
+| `my_api_model` | a short key you choose; used in file names and in `--model` | `internal_vlm` |
+| `backend` | always `api` for these models | `api` |
+| `name`, `type` | shown on the dashboard | `Internal VLM`, `Vision-language model` |
+| `model` | the model's name on the server | given by whoever runs the server or API |
+| `base_url` | the API's address, ending in `/v1` | `https://models.internal/v1` |
+| `api_key_env` | the **name** of the key in `secrets.env` (not the key itself) | `INTERNAL_API_KEY` |
+| `concurrency` | items sent at the same time (optional, default 4) | `4` |
+| `video_input` | `frames` (8 pictures per video, default) or `video_url` (the whole file), depending on what the server accepts | `frames` |
+
+**2. Add the key** to your own `configs/secrets.env`, which is kept out of git:
+
+```bash
+cp configs/secrets.example.env configs/secrets.env
+nano configs/secrets.env          # e.g. INTERNAL_API_KEY=your-real-key
+```
+
+**3. Run it** with `python detectors/run_model.py --name $RUN --model internal_vlm`
+(see [step 2](#2-run-the-model)).
 
 <details>
 <summary><b>Change the rules</b></summary>
@@ -365,6 +437,7 @@ common:                   # shared by every model
   max_num_seqs: 32
 
 qwen:
+  backend: vllm                             # vllm = Ibex GPU job; api = reached through an API
   name: Qwen3.8-27B                         # shown on the dashboard
   type: Vision-language model               # shown under the name
   hf_id: Qwen/Qwen3.8-27B                   # Hugging Face ID
@@ -432,6 +505,49 @@ The item list (`all_labels.csv`) has one row per item:
 Images: JPEG or PNG. Videos: any format vLLM can read (for example MP4 or MOV). On the
 dashboard, `.mov` files may not play in the browser, so four frames are shown as well.
 
+### Datasets from anywhere
+
+Besides a folder on Ibex, a dataset can come from a web address, cloud storage (S3, Google
+Cloud Storage, Azure), Hugging Face, or an SQL database. The item list can be CSV, Parquet,
+JSON or JSON Lines.
+
+**1. Install the optional packages** (tools environment, once):
+
+```bash
+pip install -r requirements-sources.txt
+```
+
+**2. Describe the source** in your own `configs/sources.yaml`, which is kept out of git:
+
+```bash
+cp configs/sources.example.yaml configs/sources.yaml
+nano configs/sources.yaml          # remove the # signs of the example you need, fill in the CAPITALS
+```
+
+```yaml
+my_source:                                    # a name you choose; used with --source
+  items: s3://BUCKET/PATH/items.parquet       # the item list: https://..., s3://..., gs://..., az://..., hf://datasets/..., or a path
+  media: s3://BUCKET/PATH/media/              # where the image and video paths in content point
+  media_cache: /ibex/user/YOUR_USER/media/my_source   # where they are downloaded on Ibex
+```
+
+| Setting | What to put |
+| --- | --- |
+| `items` | the item list's address or path |
+| `media` | where the images and videos are; leave it out if `content` holds full addresses, or for text only |
+| `media_cache` | a folder on Ibex for the downloaded images and videos (needs space for all of them) |
+| `columns` | only if your columns have other names, e.g. `{ID: item_id, modality: kind, content: path}` |
+| `modality_values` | only if your types have other names, e.g. `{picture: image, clip: video}` |
+| `type: sql`, `connection_env`, `query` | for an SQL database instead of `items` (see the example file) |
+
+**3. Put keys and passwords** in `configs/secrets.env` (see `configs/secrets.example.env`), for
+example `MY_DB_URL=postgresql://USER:PASSWORD@HOST:5432/DATABASE`, `AWS_ACCESS_KEY_ID`, or
+`HF_TOKEN`. They never go in `sources.yaml`.
+
+**4. Prepare the run:** `python evaluation/prepare.py --name $RUN --source my_source`.
+The rest of the pipeline is the same. For a quick one-off, `--csv` and `--root` also take
+addresses directly, for example `--csv https://HOST/PATH/items.csv --root https://HOST/PATH/media/`.
+
 <details>
 <summary><b>Output files</b></summary>
 
@@ -442,6 +558,7 @@ results/my_run/
   items.csv                  the items (step 1)
   dataset.yaml               where the dataset is: item list and folder (step 1)
   predictions/qwen.csv       the model's answers (step 2)
+  predictions/qwen.progress.json   how far the run is (for the dashboard's progress bar)
   summary_qwen.md            the AI summary of the dataset (step 2)
   reviews/decisions.csv      the reviewers' decisions (dashboard)
 ```
@@ -505,13 +622,17 @@ Only when the dataset has labels (`not_good` = prohibited, `good` = harmless).
 ```
 configs/
   paths.example.yaml    example of paths.yaml (your own copy stays out of git)
+  sources.example.yaml  example of sources.yaml: datasets that are not on Ibex (your own copy stays out of git)
+  secrets.example.env   example of secrets.env: API keys and passwords (your own copy stays out of git)
   models.yaml           which model to use, and its settings
 detectors/
   run_model.py          runs the model on the items, checks and saves the answers
+  backends.py           how a model is reached: Ibex GPU (vllm) or an API (api)
   prompts/
     lc27_prompt.txt     the instructions given to the model
 evaluation/
   prepare.py            step 1: the items to check and where the dataset is
+  sources.py            reads datasets from anywhere (web, cloud, Hugging Face, SQL)
   report.py             step 3: prints the results
   metrics.py            scoring against labels, and the category rules
   dataset_facts.py      dataset statistics for the dashboard and the AI summary
@@ -533,6 +654,7 @@ results/                one folder per run (not in git)
   logs/                 job logs
 requirements.txt        tools environment
 requirements-model.txt  model environment
+requirements-sources.txt  optional: reading datasets that are not on Ibex
 ```
 
 </details>
@@ -555,6 +677,12 @@ requirements-model.txt  model environment
 | Dashboard: "Image not found", or a warning in the Data list | The dataset moved: fix it in Dataset location (gear icon), or `root:` in `results/$RUN/dataset.yaml`. |
 | Dashboard looks old after an update | Reload with Cmd + Shift + R (Ctrl + Shift + R on Windows). |
 | The browser cannot connect | Check the `ssh` window is still open on your laptop and the job is still running (`squeue -u $USER`). |
+| `API key ... not found` | Add the key to `configs/secrets.env` under the name in `api_key_env`. |
+| `Stopped: the model server cannot be reached` | Check `base_url` and that the server is up, then run the same command again. |
+| Dashboard: "has not updated for over 15 minutes" | The run stopped (job ended, or the terminal closed). Run the same command again. |
+| `... needs the package ...` when preparing | Install the optional packages: `pip install -r requirements-sources.txt`. |
+| `database connection ... not found` | Add the connection to `configs/secrets.env` under the name in `connection_env`. |
+| Some images or videos "could not be downloaded" | Check the address in `media:` and the keys in `secrets.env`; they show as missing on the dashboard. Running `prepare.py` again downloads only what is missing. |
 | MLflow: `No module named '_sqlite3'` | Install the tools requirements (`pysqlite3-binary`). |
 
 ---
@@ -580,8 +708,10 @@ decision. The dashboard also records when the reviewer corrected the model.
 <details>
 <summary><b>Does any data leave Ibex?</b></summary>
 
-No. The model runs on an Ibex GPU, the dashboard runs on an Ibex node and is opened through
-an SSH tunnel, and `results/` and `configs/paths.yaml` are not in git.
+Not unless you choose it. Qwen runs on an Ibex GPU, and the dashboard runs on an Ibex node
+opened through an SSH tunnel. Data leaves Ibex only if you use an `api` model at an outside
+provider. `results/`, `configs/paths.yaml`, `configs/sources.yaml` and `configs/secrets.env` are
+not in git.
 
 </details>
 

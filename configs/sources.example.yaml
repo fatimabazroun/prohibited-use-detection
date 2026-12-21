@@ -1,0 +1,52 @@
+# Datasets that are not in a folder on Ibex. Copy this file to configs/sources.yaml
+# (kept out of git), remove the # signs of the example you need, and fill in your own values:
+#   cp configs/sources.example.yaml configs/sources.yaml
+# Then prepare a run with:  python evaluation/prepare.py --name <run> --source <source name>
+#
+# Passwords, keys and tokens never go here: put them in configs/secrets.env.
+# Images and videos that are not on Ibex are downloaded once into media_cache (a folder on Ibex).
+#
+# Every source can also have:
+#   columns:            # when your column names differ: needed name: your column name
+#     ID: YOUR_ID_COLUMN
+#     modality: YOUR_TYPE_COLUMN
+#     content: YOUR_CONTENT_COLUMN
+#   modality_values:    # when your type values differ: your value: text, image or video
+#     YOUR_IMAGE_VALUE: image
+#   format: csv         # csv, parquet, json or jsonl; only needed if the file name does not say
+
+# ── A file on a web address ────────────────────────────────────────────────
+# my_web_source:
+#   items: https://HOST/PATH/items.csv          # the item list
+#   media: https://HOST/PATH/media/             # where content paths point (images, videos)
+#   media_cache: /ibex/user/YOUR_USER/media/my_web_source
+
+# ── Cloud storage (S3, Google Cloud Storage, Azure) ────────────────────────
+# Keys in configs/secrets.env: AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY for s3://,
+# GOOGLE_APPLICATION_CREDENTIALS for gs://, AZURE_STORAGE_CONNECTION_STRING for az://.
+# my_cloud_source:
+#   items: s3://BUCKET/PATH/items.parquet       # or gs://BUCKET/... or az://CONTAINER/...
+#   media: s3://BUCKET/PATH/media/
+#   media_cache: /ibex/user/YOUR_USER/media/my_cloud_source
+
+# ── Hugging Face ───────────────────────────────────────────────────────────
+# For a private dataset, put HF_TOKEN in configs/secrets.env.
+# my_hf_source:
+#   items: hf://datasets/ORG/DATASET_NAME/PATH/items.csv
+#   media: hf://datasets/ORG/DATASET_NAME/PATH/media/
+#   media_cache: /ibex/user/YOUR_USER/media/my_hf_source
+
+# ── An SQL database (PostgreSQL, MySQL, SQL Server, SQLite, ...) ───────────
+# The connection goes in configs/secrets.env, e.g. MY_DB_URL=postgresql://USER:PASSWORD@HOST:5432/DATABASE
+# my_sql_source:
+#   type: sql
+#   connection_env: MY_DB_URL                   # the NAME in secrets.env, not the connection itself
+#   query: SELECT YOUR_ID AS "ID", YOUR_TYPE AS modality, YOUR_CONTENT AS content FROM YOUR_TABLE
+#   media: s3://BUCKET/PATH/media/              # where content paths point, if there are images or videos
+#   media_cache: /ibex/user/YOUR_USER/media/my_sql_source
+
+# ── A folder on Ibex with different column names ───────────────────────────
+# my_ibex_source:
+#   items: /ibex/project/YOUR_PROJECT/YOUR_DATASET/list.parquet
+#   media: /ibex/project/YOUR_PROJECT/YOUR_DATASET
+#   columns: {ID: item_id, modality: kind, content: path}

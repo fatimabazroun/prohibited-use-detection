@@ -8,3 +8,4 @@ uvicorn            # runs the web server
 reportlab          # review report (PDF)
 opencv-python-headless   # video frames and lengths
 pillow             # image sizes
+requests           # models reached through an API

@@ -33,14 +33,21 @@
         <button class="pill" data-view="overview">Overview</button>
         <button class="pill" data-view="review">Review queue</button>
       </nav>
+      <div class="top-right">
+      <button class="btn" id="new-run-btn" title="Prepare a dataset and run a model reached through an API">+ New run</button>
       <button class="data-btn" id="data-btn" title="Choose the dataset and model">
         <span class="data-label">Data</span>
         <span class="data-name" id="data-name"></span>
         <span class="data-caret">▾</span>
       </button>
+      </div>
     </header>
 
     <div id="error" class="banner hidden"></div>
+    <div id="run" class="run hidden" aria-live="polite">
+      <div class="run-top"><span id="run-text"></span><span id="run-meta"></span></div>
+      <div class="run-bar"><span id="run-fill"></span></div>
+    </div>
 
     <!-- ===================== Overview ===================== -->
     <section id="view-overview" class="view">
@@ -194,6 +201,55 @@
     <p class="mini">Each dataset is a folder of results on Ibex. Pick one; if more than one model has checked it, pick the model too.</p>
     <input id="ch-search" class="search" type="search" placeholder="Search datasets">
     <div id="ch-list" class="ch-list"></div>
+  </div>
+</div>
+
+<!-- new run dialog -->
+<div class="overlay hidden" id="newrun">
+  <div class="dialog wide-dialog">
+    <div class="card-head"><h3>New run</h3><button class="round" id="nr-close" title="Close">×</button></div>
+    <p class="mini">Prepares a dataset and runs a model reached through an API. Models on the Ibex GPU, like Qwen,
+      run with <code>sbatch slurm/run_model.sh RUN</code>.</p>
+    <div id="nr-form">
+      <label class="field"><span>Run name (letters, numbers, _ and -)</span><input id="nr-name" type="text" placeholder="my_run"></label>
+      <div class="field"><span>Data</span>
+        <div class="seg small" id="nr-data">
+          <button data-v="default">Default dataset</button><button data-v="source">A saved source</button><button data-v="address">A path or web address</button>
+        </div>
+        <p class="mini nr-hint" id="nr-data-hint"></p>
+        <select id="nr-source" class="hidden"></select>
+        <div id="nr-address" class="hidden nr-stack">
+          <input id="nr-csv" type="text" placeholder="Item list: https://HOST/PATH/items.csv, s3://BUCKET/items.parquet or /ibex/...">
+          <input id="nr-root" type="text" placeholder="Images and videos (optional): https://HOST/PATH/media/ or /ibex/...">
+        </div>
+      </div>
+      <div class="field"><span>Items</span>
+        <div class="nr-row">
+          <div class="seg small" id="nr-items"><button data-v="all">Every item</button><button data-v="sample">A random sample</button></div>
+          <input id="nr-n" type="number" min="1" value="200" class="hidden nr-n"> <span class="mini hidden" id="nr-n-label">items</span>
+        </div>
+      </div>
+      <label class="field"><span>Model (reached through an API)</span><select id="nr-model"></select></label>
+      <p class="mini missing hidden" id="nr-err"></p>
+      <div class="row-btns two">
+        <button class="btn primary" id="nr-start">Start</button>
+        <button class="btn" id="nr-cancel">Cancel</button>
+      </div>
+    </div>
+    <div id="nr-status" class="hidden">
+      <ol class="nr-steps">
+        <li data-step="prepare"><span class="status todo"></span>Prepare the data</li>
+        <li data-step="model"><span class="status todo"></span>Run the model <span class="mini" id="nr-count"></span></li>
+        <li data-step="summary"><span class="status todo"></span>Write the AI summary</li>
+      </ol>
+      <div class="run-bar"><span id="nr-fill"></span></div>
+      <p class="mini" id="nr-msg"></p>
+      <pre class="nr-log" id="nr-log"></pre>
+      <div class="row-btns two">
+        <button class="btn primary hidden" id="nr-open">Open in the dashboard</button>
+        <button class="btn" id="nr-done">Close</button>
+      </div>
+    </div>
   </div>
 </div>
 
