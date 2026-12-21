@@ -18,7 +18,8 @@ cloud, Hugging Face, SQL), and a model can also be reached through an API.
 **Contents:** [Quick start](#quick-start) · [How it works](#how-it-works) ·
 [Results so far](#results-so-far) · [Step by step](#step-by-step) ·
 [The dashboard](#the-dashboard) · [Changing things](#changing-things) ·
-[Reference](#reference) · [Troubleshooting](#troubleshooting) · [FAQ](#faq)
+[Reference](#reference) · [Example: API model + Hugging Face](#example-an-api-model-on-a-hugging-face-dataset) ·
+[Troubleshooting](#troubleshooting) · [FAQ](#faq)
 
 ---
 
@@ -199,7 +200,8 @@ python evaluation/prepare.py --name $RUN --csv $CSV --root $DATA
 - The item list needs `ID`, `modality` and `content` columns ([Dataset format](#dataset-format)).
 
 **Data from somewhere else** (a web address, cloud storage, Hugging Face or an SQL database):
-add it as a source (see [Datasets from anywhere](#datasets-from-anywhere)), then:
+add it as a source (see [Datasets from anywhere](#datasets-from-anywhere), and the
+[full example](#example-an-api-model-on-a-hugging-face-dataset)), then:
 
 ```bash
 python evaluation/prepare.py --name $RUN --source my_source
@@ -538,6 +540,8 @@ my_source:                                    # a name you choose; used with --s
 | `media_cache` | a folder on Ibex for the downloaded images and videos (needs space for all of them) |
 | `columns` | only if your columns have other names, e.g. `{ID: item_id, modality: kind, content: path}` |
 | `modality_values` | only if your types have other names, e.g. `{picture: image, clip: video}` |
+| `fixed` | one value for every item, when there is no such column, e.g. `{modality: text}` |
+| `values` | other values to translate, e.g. labels for scoring: `{label: {"1": not_good, "0": good}}` |
 | `type: sql`, `connection_env`, `query` | for an SQL database instead of `items` (see the example file) |
 
 **3. Put keys and passwords** in `configs/secrets.env` (see `configs/secrets.example.env`), for
@@ -547,6 +551,76 @@ example `MY_DB_URL=postgresql://USER:PASSWORD@HOST:5432/DATABASE`, `AWS_ACCESS_K
 **4. Prepare the run:** `python evaluation/prepare.py --name $RUN --source my_source`.
 The rest of the pipeline is the same. For a quick one-off, `--csv` and `--root` also take
 addresses directly, for example `--csv https://HOST/PATH/items.csv --root https://HOST/PATH/media/`.
+
+**What a dataset needs**
+
+- **content**: the text itself; or, for an image or video, a file path, a full address, or the
+  picture stored inside the file (as on many Hugging Face datasets: map that column to `content`).
+- **modality**: `text`, `image` or `video` for each item. No such column? Use `fixed`, e.g.
+  `fixed: {modality: text}` for a dataset that is all text.
+- **ID**: optional. Without one, items are numbered `row_0`, `row_1`, ...
+- **label**: optional, only for scoring (`not_good` or `good`; translate others with `values`).
+
+### Example: an API model on a Hugging Face dataset
+
+From start to finish. Fill in the CAPITALS with your own values.
+
+**1. Add the model** (in VS Code on your Mac, then push and `git pull` on Ibex). In
+`configs/models.yaml`, remove the `#` signs of the `my_api_model` block at the end and fill it in:
+
+```yaml
+my_api_model:
+  backend: api
+  name: MODEL_DISPLAY_NAME
+  type: Vision-language model
+  model: MODEL_ID                 # the model's name at the API
+  base_url: API_ADDRESS           # ends in /v1
+  api_key_env: MY_API_KEY
+```
+
+**2. Find the data file** on the dataset's Hugging Face page: **Files and versions**, then the
+data file (often `.parquet`, in a `data/` folder). Its address is
+`hf://datasets/ORG/DATASET_NAME/PATH/FILE.parquet`. Open the **Dataset viewer** to see the
+column names.
+
+**3. Add the source** (on Ibex; this file stays private):
+
+```bash
+cp configs/sources.example.yaml configs/sources.yaml
+nano configs/sources.yaml
+```
+
+```yaml
+my_hf:
+  items: hf://datasets/ORG/DATASET_NAME/PATH/FILE.parquet
+  columns: {content: THEIR_TEXT_OR_IMAGE_COLUMN}        # add ID: and modality: if they have them
+  fixed: {modality: text}                               # if every item is the same type
+  media_cache: /ibex/user/YOUR_USER/media/my_hf         # only for images or videos
+```
+
+**4. Add the keys** (on Ibex):
+
+```bash
+cp configs/secrets.example.env configs/secrets.env
+nano configs/secrets.env          # MY_API_KEY=your-real-key, and HF_TOKEN=... for a private dataset
+```
+
+**5. Install the extra packages** (on Ibex, once, tools environment):
+
+```bash
+pip install -r requirements-sources.txt
+```
+
+**6. Run it.** On the dashboard: **+ New run** → name → **A saved source** → `my_hf` → your model
+→ **Start**. Or in the terminal on Ibex (tools environment), first on 20 items:
+
+```bash
+python evaluation/prepare.py --name hf_test --source my_hf --n 20
+python detectors/run_model.py --name hf_test --model my_api_model
+python evaluation/summarise.py --name hf_test --model my_api_model
+```
+
+Then open the dashboard and choose `hf_test` under **Data**.
 
 <details>
 <summary><b>Output files</b></summary>
